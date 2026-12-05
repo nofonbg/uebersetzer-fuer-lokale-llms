@@ -1,11 +1,11 @@
-# Übersetzer (LM Studio)
+# Übersetzer (lokale LLMs)
 
 Eine Translate-Web-App: Text links eingeben, Übersetzung rechts sehen,
 Wörter im Zieltext anklicken und Synonyme bzw. eine Wörterbuchdefinition anzeigen lassen.
 
-Alle Übersetzungen, Erkennungen und Synonyme laufen über **LM Studio** (OpenAI-kompatibles
-Chat-Completions-API). Es wird **kein** externes Übersetzungs-Backend (z. B. LibreTranslate)
-nötig.
+Alle Übersetzungen, Erkennungen und Synonyme laufen über **lokale LLM-Server**
+(OpenAI-kompatibel bzw. nativ). Unterstützt werden **LM Studio** und **Ollama**;
+es wird **kein** externes Übersetzungs-Backend (z. B. LibreTranslate) nötig.
 
 ## Ablauf
 
@@ -17,17 +17,37 @@ nötig.
 4. Undo/Redo, Feedback (Daumen hoch/runter, localStorage), Kopieren und Teilen
 5. Abbruch der laufenden Übersetzung über den Abbrechen-Button im Zielfeld
 
+## Modellwahl (LM Studio / Ollama)
+
+Im Kopfbereich sitzt ein **Modell-Dropdown**. Es zeigt alle Modelle beider
+Anbieter, gruppiert nach Server:
+
+- `●` = Modell ist geladen, `○` = noch nicht geladen
+- Anbieter ohne Verbindung erscheinen als „(nicht erreichbar)“
+- Beim Wechsel auf ein nicht geladenes Modell wird es automatisch geladen
+  (Status-Punkt wird gelb) und die aktuelle Übersetzung neu geholt
+- Der runde Pfeil lädt die Modellliste neu
+- Die Auswahl wird in `localStorage` (`translator.model`) gespeichert
+
+Die Modellliste kommt von `api/models.php`, Laden/Entladen übernimmt
+`api/model.php` (LM Studio: `/api/v1/models/load|unload`, Ollama: `keep_alive`).
+
 ## Reasoning-Schalter
 
 Rechts oben im Kopfbereich sitzt ein Schalter „Reasoning“ (an = Default). Er wirkt auf alle
 Anfragen an das Modell (Übersetzung **und** Synonyme) und wird in `localStorage`
 (`translator.reasoning`) gespeichert.
 
-**Wichtig:** Voll „aus“ ist **nicht** bei allen Modellen möglich — LM Studio lehnt `reasoning: "off"` 
+**Wichtig:** Voll „aus“ ist **nicht** bei allen Modellen möglich — LM Studio lehnt `reasoning: "off"`
 für manche Modelle ab (nur Stufen `low`, `medium`,
 `high`, `xhigh` sind erlaubt). Der Schalter „aus“ senkt daher die Reasoning-Stufe auf die
 kleinste unterstützte Stufe (bei manchen Modellen `low`), was zu deutlich schnelleren Antworten führt.
 Bei Schalter-Modellen (`off`/`on`) wird `off` gesendet.
+
+Bei **Ollama** wird stattdessen `think: false` gesetzt. Das funktioniert auch bei
+Denk-Modellen (z. B. Qwen3) und ist der Grund, warum Ollama über die native
+`/api/chat`-API angesprochen wird (die OpenAI-kompatible Schnittstelle ignoriert
+den Reasoning-Schalter).
 
 ## Abbruchfunktion
 
@@ -36,81 +56,141 @@ Beim Klick:
 
 - wird die Frontend-Anfrage per `AbortController` abgebrochen,
 - beendet der PHP-Proxy die laufende Anfrage an das Modell (Streaming + Prüfung des
-  Client-Verbindungsabbruchs), sodass LM Studio die Generierung sofort stoppt.
+  Client-Verbindungsabbruchs), sodass die Generierung sofort stoppt.
 
 Das Zielfeld zeigt danach neutral „Abgebrochen“ — kein Fehler, kein History-Eintrag.
 Achtung: „Sofort stoppen“ ist best-effort — ist das Modell gerade mit der Verarbeitung
-des Prompts beschäftigt, endet es erst nach dem Prompt (LM-Studio-Verhalten).
+des Prompts beschäftigt, endet es erst nach dem Prompt (Modell-Verhalten).
 
 ## Architektur
 
 ```
 index.html        Gerüst (Tabs, Sprachleiste, Quell-/Ziel-Panels, Pop-up, Untermenü)
 style.css         Screenshot-nahe Optik, Dark Mode (Default) + Light Mode (umschaltbar, localStorage)
-app.js            Frontend-Logik (Debounce, Wort-Renderer, Pop-up, History, Feedback, Copy/Share)
-api/config.php    ⭐ Zentrale Konfiguration: LM-Studio-Adresse, Modell, Timeouts voreingestellt
-api/reasoning.php  Hilfsfunktion: Reasoning-Stufe für den Schalter ermitteln
-api/translate.php  Übersetzung + Sprach-Erkennung via LM Studio
-api/synonyms.php  Synonyme + Definition via LM Studio
+app.js            Frontend-Logik (Debounce, Modellwahl, Wort-Renderer, Pop-up, History, Feedback)
+api/config.php    ⭐ Zentrale Konfiguration: Provider (Adressen), Timeouts
+api/config.local.php.example  Vorlage für lokale Adressen (wird nicht versioniert)
+api/providers.php Gemeinsame Helfer: Provider-Auflösung, Modellliste, Streaming, Laden/Entladen
+api/models.php    GET  – Modelle beider Anbieter inkl. Ladezustand
+api/model.php     POST – Modell laden/entladen
+api/reasoning.php Hilfsfunktion: Reasoning-Stufe für LM Studio ermitteln
+api/translate.php Übersetzung + Sprach-Erkennung
+api/synonyms.php  Synonyme + Definition
 api/languages.php Statische Sprachliste (liefert { languages: [...] })
 api/lang.php      Die Sprachliste selbst (35 Sprachen)
 ```
 
 Die App ist eine statische Seite + kleine PHP-Endpunkte (kein Build-Schritt, kein Framework).
-Die PHP-Endpunkte wirken als Proxy, damit die LM-Studio-Adresse serverseitig bleibt
-(kein CORS, keine URL im Browser).
+Die PHP-Endpunkte wirken als Proxy, damit die Server-Adressen serverseitig bleiben
+(kein CORS, keine URL im Browser). Der Browser schickt nur Provider- und Modell-ID;
+unbekannte Werte werden gegen die Konfiguration geprüft.
 
-## Statt LM-Studio-Anbindung: hier andere Adressen eintragen
+## Konfiguration
 
-**Die einzige Stelle, die du anpassen musst, ist: `api/config.php`**
+**Die einzige Stelle, die du anpassen musst, ist: `api/config.php`:**
 
 ```php
 return [
-    // Basis-URL des LM-Studio-Servers (OpenAI-kompatibles /v1/chat/completions)
-    'lm_base' => 'http://192.168.178.20:1234/v1',
-
-    // Modell-ID, die von LM Studio geladen sein muss
-    'model' => 'thinkingmachines/inkling-2-mini',
-
+    'providers' => [
+        'lmstudio' => [
+            'label' => 'LM Studio',
+            'kind' => 'lmstudio',
+            'base' => 'http://127.0.0.1:1234/v1',
+            'default_model' => '',
+        ],
+        'ollama' => [
+            'label' => 'Ollama',
+            'kind' => 'ollama',
+            'base' => 'http://127.0.0.1:11434',
+            'default_model' => '',
+        ],
+    ],
+    'default_provider' => 'lmstudio',
     'timeout_translate' => 120,
     'timeout_synonyms' => 90,
+    'timeout_models' => 8,
+    'timeout_load' => 300,
 ];
 ```
 
+### Eigene Adressen ohne Repo-Änderung
+
+Für Abweichungen auf dem eigenen Rechner **`api/config.php` nicht anfassen**, sondern:
+
+1. `api/config.local.php.example` nach `api/config.local.php` kopieren
+2. dort nur die abweichenden Werte eintragen, z. B.:
+
+```php
+return [
+    'providers' => [
+        'lmstudio' => ['base' => 'http://127.0.0.1:1234/v1'],
+    ],
+];
+```
+
+`api/config.local.php` ist per `.gitignore` ausgeschlossen und wird über die
+Standardwerte gelegt. Das Modell wird ohnehin im Frontend gewählt — in der
+Konfiguration steht nur der Startwert.
+
 ### Was einzutragen ist
 
-- **`lm_base`** — die Basis-URL des LM-Studio-Servers. Der Pfad `/v1/chat/completions` wird
-  intern angehängt. Beispiele:
-  - `http://192.168.178.20:1234/v1` — lokales Netzwerk (Standardwert)
-  - `http://localhost:1234/v1` — LM Studio auf demselben Rechner
-  - `http://192.168.1.10:1234/v1` — anderer Rechner im LAN
-  - `https://lm-studio.example.com/v1` — öffentliches/internes HTTPS-Ziel (TLS nötig)
+- **`base`** — Basis-URL des Servers. Ein `/v1` am Ende ist **optional** und wird
+  intern entfernt (die API-Pfade werden selbst angehängt):
+  - `http://127.0.0.1:1234` oder `http://127.0.0.1:1234/v1` — LM Studio lokal
+  - `http://192.168.1.50:1234/v1` — LM Studio im LAN (Beispiel)
+  - `http://127.0.0.1:11434` — Ollama
+- **`kind`** — `lmstudio` oder `ollama` (steuert API-Pfade und Reasoning-Verhalten).
+- **`default_model`** — Startwert, falls im Frontend noch nichts gewählt wurde.
+- **`endpoints`** — optional, überschreibt einzelne API-Pfade (siehe unten).
+- **Timeouts** — `timeout_translate`/`timeout_synonyms` pro Anfrage,
+  `timeout_models` für die Modellliste, `timeout_load` fürs Laden großer Modelle.
 
-- **`model`** — die Modell-ID, wie sie LM Studio in der Modell-Liste anzeigt
-  (z. B. `thinkingmachines/inkling-2-mini`). Diese exakte Zeichenkette wird als
-  `"model"`-Feld in den Chat-Completions-Request geschrieben.
+### API-Pfade und Versionswechsel
 
-- **`timeout_translate` / `timeout_synonyms`** — Zeitlimit pro Anfrage in Sekunden.
-  Übersetzungen sind länger (Reasoning-Modelle); Synonyme können kürzer bleiben.
+Die Pfade haben Defaults im Code (`provider_endpoints()` in `api/providers.php`):
 
-  Die Standardwerte 120/90 s sind bewusst großzügig für Reasoning-Modelle, 
-  die vor der Antwort lange 'nachdenken' können.
-  Für Modelle **ohne Reasoning** (oder mit deaktiviertem Reasoning) sind sie
-  überdimensioniert — dort kann man sie deutlich kürzer setzen (z. B. 30–60 s),
-  damit Fehler (z. B. nicht erreichbare Adresse) schneller sichtbar werden.
+| Provider  | `models`                                    | `chat`                 | Laden/Entladen                          |
+| --------- | ------------------------------------------- | ---------------------- | --------------------------------------- |
+| LM Studio | `/api/v1/models`, Fallback `/api/v0/models` | `/v1/chat/completions` | `/api/v1/models/load` bzw. `.../unload` |
+| Ollama    | `/api/tags`                                 | `/api/chat`            | `/api/generate` (`keep_alive`)          |
 
-Danach einfach den Browser neu laden — die Datei wird bei jedem Request neu eingelesen.
+Führt eine Server-Version neue Pfade ein (z. B. `/api/v2/models`), lässt sich das
+pro Provider in der Config überschreiben — ohne Code-Änderung:
+
+```php
+'lmstudio' => [
+    'base' => 'http://127.0.0.1:1234',
+    'endpoints' => [
+        'models' => '/api/v2/models',
+        'chat'   => '/v1/chat/completions',
+        'load'   => '/api/v2/models/load',
+        'unload' => '/api/v2/models/unload',
+    ],
+],
+```
+
+Bei GET-Pfaden (`models`, `running`) ist auch eine Liste erlaubt; sie wird der
+Reihe nach probiert:
+
+```php
+'endpoints' => ['models' => ['/api/v2/models', '/api/v1/models']],
+```
+
+Ein einzelner String ersetzt die komplette Liste. Listen in
+`api/config.local.php` werden dabei vollständig ersetzt, nicht elementweise
+verschmolzen.
 
 ## Anforderungen
 
 - PHP 8.1+ mit `curl`-Erweiterung (z. B. MAMP)
 - Apache/HTTP-Server mit DocumentRoot
-- z. B. LM Studio im Hintergrund mit einem geladenen Modell
+- LM Studio und/oder Ollama mit mindestens einem geladenen/installierten Modell
 
 ## Hinweise
 
-- Die Übersetzungsqualität hängt am gewählten Modell — für Qualitäts-/Geschwindigkeits-Trade-offs
-  das Modell in `api/config.php` ändern.
+- Die Übersetzungsqualität hängt am gewählten Modell — im Dropdown umschalten.
 - `api/languages.php` liefert eine statische Liste. Neue Sprachen → `api/lang.php` erweitern.
-- Fehler (z. B. LM Studio nicht erreichbar) werden als `{ "error": "..." }` mit HTTP 502
+- Fehler (z. B. Server nicht erreichbar) werden als `{ "error": "..." }` mit HTTP 502
   zurückgegeben; das Frontend zeigt die Meldung im Zielfeld an.
+- Beide Server konkurrieren um denselben VRAM. Ein großes Ollama-Modell kann ein
+  LM-Studio-Modell verdrängen — der Status-Punkt zeigt, was gerade geladen ist.

@@ -1,0 +1,26 @@
+<?php
+/**
+ * Lokale Überschreibungen für api/config.php.
+ *
+ * Diese Datei wird NICHT versioniert (siehe .gitignore). Kopiere sie von
+ * api/config.local.php.example und passe die Adressen an deinen Rechner an.
+ *
+ * Die Werte werden rekursiv über die Standardwerte gelegt, einzelne Felder
+ * genügen also. Die Basis-URL darf mit oder ohne /v1 am Ende angegeben werden.
+ *
+ * Ändert eine Server-Version ihre API-Pfade, kann man sie hier überschreiben
+ * (siehe api/config.php für die Standardwerte), z. B.:
+ *   'lmstudio' => [
+ *       'endpoints' => ['models' => '/api/v2/models'],
+ *   ],
+ */
+return [
+    'providers' => [
+        'lmstudio' => [
+            'base' => 'http://127.0.0.1:1234/v1',
+        ],
+        'ollama' => [
+            'base' => 'http://127.0.0.1:11434',
+        ],
+    ],
+];

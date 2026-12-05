@@ -1,2 +1,5 @@
 .DS_Store
 *.log
+
+# Lokale Konfiguration (Adressen/Modelle pro Rechner)
+api/config.local.php

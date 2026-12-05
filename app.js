@@ -20,6 +20,9 @@
   const shareBtn = document.getElementById('shareBtn');
   const popup = document.getElementById('popup');
   const reasoningSwitch = document.getElementById('reasoningSwitch');
+  const modelSelect = document.getElementById('modelSelect');
+  const modelDot = document.getElementById('modelDot');
+  const modelRefresh = document.getElementById('modelRefresh');
   const popupClose = document.getElementById('popupClose');
   const popupTabs = popup.querySelectorAll('.popup-tab');
   const alternativesPanel = document.getElementById('alternativesPanel');
@@ -45,6 +48,10 @@
     synonymCache: new Map(),     // key: word+lang -> {alternatives, dictionary}
     feedback: loadFeedback(),    // { 'hash': 'up'|'down' }
     reasoning: loadReasoning(),  // true = Reasoning aktiv
+    providers: [],               // [{id,label,kind,online,error,models:[...]}]
+    provider: null,              // gewählter Provider (z. B. 'ollama')
+    model: null,                 // gewähltes Modell
+    modelLoading: false,         // lädt gerade ein Modell in den Speicher
   };
 
   function loadReasoning() {
@@ -194,14 +201,14 @@
     });
   }
 
-  function setTargetLoading() {
+  function setTargetLoading(message = 'Wird übersetzt …') {
     tokens = [];
     targetText.innerHTML = '';
     const row = document.createElement('span');
     row.className = 'loading-row';
     const s = document.createElement('span');
     s.className = 'loading';
-    s.textContent = 'Wird übersetzt …';
+    s.textContent = message;
     row.appendChild(s);
     const cancel = document.createElement('button');
     cancel.className = 'cancel-btn';
@@ -284,6 +291,184 @@
     redoBtn.disabled = state.historyIndex >= state.history.length - 1;
   }
 
+  /* ---------- Model selection (LM Studio / Ollama) ---------- */
+  function loadModelSelection() {
+    try {
+      const raw = localStorage.getItem('translator.model');
+      if (raw) {
+        const i = raw.indexOf('|');
+        if (i > 0) return { provider: raw.slice(0, i), model: raw.slice(i + 1) };
+      }
+    } catch {}
+    return null;
+  }
+
+  function saveModelSelection() {
+    if (!state.provider || !state.model) return;
+    try { localStorage.setItem('translator.model', `${state.provider}|${state.model}`); } catch {}
+  }
+
+  function findModel(providerId, modelId) {
+    const p = state.providers.find(x => x.id === providerId);
+    if (!p) return null;
+    return p.models.find(m => m.id === modelId) || null;
+  }
+
+  function firstUsableSelection() {
+    for (const p of state.providers) {
+      if (!p.online) continue;
+      const m = p.models.find(x => x.type === 'llm');
+      if (m) return { provider: p.id, model: m.id };
+    }
+    return null;
+  }
+
+  // Auswahl: gespeicherte > aktueller Stand > Server-Standard > erstes Modell
+  function resolveSelection(def) {
+    const saved = loadModelSelection();
+    if (saved && findModel(saved.provider, saved.model)) return saved;
+
+    if (state.provider && state.model && findModel(state.provider, state.model)) {
+      return { provider: state.provider, model: state.model };
+    }
+
+    if (def && def.provider && def.model && findModel(def.provider, def.model)) {
+      return { provider: def.provider, model: def.model };
+    }
+    return firstUsableSelection();
+  }
+
+  function formatSize(bytes) {
+    if (!bytes) return '';
+    const gb = bytes / (1024 ** 3);
+    return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / (1024 ** 2))} MB`;
+  }
+
+  function renderModelOptions() {
+    if (!modelSelect) return;
+    modelSelect.innerHTML = '';
+    let usable = 0;
+
+    for (const p of state.providers) {
+      const group = document.createElement('optgroup');
+      const llms = p.models.filter(m => m.type === 'llm');
+      group.label = p.online ? p.label : `${p.label} (nicht erreichbar)`;
+
+      if (!p.online || llms.length === 0) {
+        const o = document.createElement('option');
+        o.disabled = true;
+        o.textContent = p.online ? 'keine Modelle' : 'offline';
+        group.appendChild(o);
+      } else {
+        for (const m of llms) {
+          const o = document.createElement('option');
+          o.value = `${p.id}|${m.id}`;
+          const meta = m.params ? ` · ${m.params}` : (m.size ? ` · ${formatSize(m.size)}` : '');
+          o.textContent = `${m.loaded ? '●' : '○'} ${m.label}${meta}`;
+          group.appendChild(o);
+        }
+        usable++;
+      }
+      modelSelect.appendChild(group);
+    }
+
+    modelSelect.disabled = usable === 0;
+    if (state.provider && state.model) {
+      modelSelect.value = `${state.provider}|${state.model}`;
+    }
+  }
+
+  function updateModelStatus() {
+    if (!modelDot) return;
+    const p = state.providers.find(x => x.id === state.provider);
+    const m = p ? p.models.find(x => x.id === state.model) : null;
+    let cls = '';
+    let title = 'Kein Modell ausgewählt';
+    if (state.modelLoading) {
+      cls = 'loading';
+      title = 'Modell wird geladen …';
+    } else if (p && !p.online) {
+      cls = 'offline';
+      title = `${p.label} nicht erreichbar`;
+    } else if (m) {
+      cls = m.loaded ? 'loaded' : '';
+      title = m.loaded ? `${m.label} ist geladen` : `${m.label} ist nicht geladen`;
+    }
+    modelDot.className = `model-dot ${cls}`.trim();
+    modelDot.title = title;
+  }
+
+  async function refreshModels() {
+    if (modelRefresh) modelRefresh.classList.add('spinning');
+    try {
+      const res = await fetch('api/models.php');
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.providers)) {
+        state.providers = data.providers;
+        const sel = resolveSelection(data.default);
+        state.provider = sel ? sel.provider : null;
+        state.model = sel ? sel.model : null;
+        saveModelSelection();
+        renderModelOptions();
+      }
+    } catch {}
+    if (modelRefresh) modelRefresh.classList.remove('spinning');
+    updateModelStatus();
+  }
+
+  async function loadSelectedModel() {
+    if (!state.provider || !state.model || state.modelLoading) return;
+    const provider = state.provider;
+    const model = state.model;
+    state.modelLoading = true;
+    updateModelStatus();
+    if (modelRefresh) modelRefresh.classList.add('spinning');
+    try {
+      const res = await fetch('api/model.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, model, action: 'load' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        showToast(`Laden fehlgeschlagen: ${data.error || res.status}`);
+      }
+    } catch {
+      showToast('Laden fehlgeschlagen – Server nicht erreichbar');
+    }
+    state.modelLoading = false;
+    if (modelRefresh) modelRefresh.classList.remove('spinning');
+    await new Promise(r => setTimeout(r, 300));
+    await refreshModels();
+    const current = findModel(state.provider, state.model);
+    if (current && !current.loaded) {
+      showToast('Modell gemeldet, aber noch nicht als geladen erkannt');
+    }
+    if (state.sourceText && current && current.loaded) {
+      doTranslate(state.sourceText);
+    }
+  }
+
+  function onModelChange() {
+    if (!modelSelect) return;
+    const value = modelSelect.value;
+    const i = value.indexOf('|');
+    if (i <= 0) return;
+    state.provider = value.slice(0, i);
+    state.model = value.slice(i + 1);
+    saveModelSelection();
+    updateModelStatus();
+    const m = findModel(state.provider, state.model);
+    if (m && !m.loaded) {
+      loadSelectedModel();
+    } else if (state.sourceText) {
+      doTranslate(state.sourceText);
+    }
+  }
+
+  if (modelSelect) modelSelect.addEventListener('change', onModelChange);
+  if (modelRefresh) modelRefresh.addEventListener('click', () => refreshModels());
+
   /* ---------- Translation ---------- */
   function triggerTranslation() {
     clearTimeout(debounceTimer);
@@ -314,18 +499,43 @@
     if (translateAbort) { translateAbort.abort(); translateAbort = null; }
     const controller = new AbortController();
     translateAbort = controller;
+
+    if (!state.provider || !state.model) {
+      setTargetError('Kein Modell ausgewählt – bitte oben ein Modell wählen.');
+      updateFeedbackButtons();
+      return;
+    }
+    // Noch nicht geladenes Modell zuerst in den Speicher holen.
+    const selected = findModel(state.provider, state.model);
+    if (selected && !selected.loaded && !state.modelLoading) {
+      setTargetLoading('Modell wird geladen …');
+      loadSelectedModel();
+      return;
+    }
+
     setTargetLoading();
     try {
       const res = await fetch('api/translate.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, source: state.sourceLang, target: state.targetLang, reasoning: state.reasoning ? 'on' : 'off' }),
+        body: JSON.stringify({
+          text,
+          source: state.sourceLang,
+          target: state.targetLang,
+          reasoning: state.reasoning ? 'on' : 'off',
+          provider: state.provider,
+          model: state.model,
+        }),
         signal: controller.signal,
       });
-      const data = await res.json().catch(() => ({}));
+      // Erst als Text lesen, damit auch Nicht-JSON-Fehler (z. B. PHP-Warnungen
+      // oder ein Proxy-Fehler) eine sinnvolle Meldung ergeben.
+      const raw = await res.text();
+      let data = {};
+      try { data = raw ? JSON.parse(raw) : {}; } catch {}
       if (requestId !== translateRequestId) return; // stale
-      if (!res.ok || data.error) {
-        const detail = data.error || 'unbekannt';
+      if (!res.ok || (data && data.error)) {
+        const detail = (data && data.error) || `HTTP ${res.status}`;
         setTargetError(`Übersetzung nicht möglich (${detail})`);
         state.targetText = '';
         updateFeedbackButtons();
@@ -333,7 +543,8 @@
       }
       state.sourceText = text;
       state.targetText = data.translatedText || '';
-      if (data.detectedLanguage) state.detectedLanguage = data.detectedLanguage;
+      // Keine Erkennung in dieser Antwort => alten Wert nicht stehen lassen.
+      state.detectedLanguage = data.detectedLanguage || null;
       renderLabels();
       refreshDropdowns();
       renderTarget();
@@ -348,7 +559,8 @@
         updateFeedbackButtons();
         return;
       }
-      setTargetError('Verbindungsfehler – LM Studio nicht erreichbar.');
+      const label = (state.providers.find(p => p.id === state.provider) || {}).label || 'Server';
+      setTargetError(`Verbindungsfehler – ${label} nicht erreichbar.`);
       updateFeedbackButtons();
     }
   }
@@ -402,7 +614,7 @@
     const controller = new AbortController();
     synonymAbort = controller;
     const lang = state.targetLang;
-    const key = `${word.toLowerCase()}::${lang}::${state.reasoning ? 'on' : 'off'}`;
+    const key = `${word.toLowerCase()}::${lang}::${state.reasoning ? 'on' : 'off'}::${state.provider}/${state.model}`;
     const cached = state.synonymCache.get(key);
 
     alternativesList.innerHTML = '';
@@ -428,15 +640,26 @@
     fetch('api/synonyms.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ word, lang, reasoning: state.reasoning ? 'on' : 'off' }),
+      body: JSON.stringify({
+        word,
+        lang,
+        reasoning: state.reasoning ? 'on' : 'off',
+        provider: state.provider,
+        model: state.model,
+      }),
       signal: controller.signal,
     })
-      .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
-      .then(({ ok, data }) => {
+      .then(async r => {
+        const raw = await r.text();
+        let d = {};
+        try { d = raw ? JSON.parse(raw) : {}; } catch {}
+        return { ok: r.ok, status: r.status, data: d };
+      })
+      .then(({ ok, status, data }) => {
         if (isStale()) return;
         if (state.currentWord && state.currentWord.word.toLowerCase() !== word.toLowerCase()) return; // stale
-        if (!ok || data.error) {
-          const msg = data.error || 'Nicht verfügbar';
+        if (!ok || (data && data.error)) {
+          const msg = (data && data.error) || `HTTP ${status}`;
           alternativesStatus.textContent = `Fehler: ${msg}`;
           alternativesStatus.className = 'popup-status error';
           dictionaryStatus.textContent = `Fehler: ${msg}`;
@@ -444,8 +667,8 @@
           return;
         }
         const entry = {
-          alternatives: Array.isArray(data.alternatives) ? data.alternatives : [],
-          dictionary: typeof data.dictionary === 'string' ? data.dictionary : '',
+          alternatives: data && Array.isArray(data.alternatives) ? data.alternatives : [],
+          dictionary: data && typeof data.dictionary === 'string' ? data.dictionary : '',
         };
         state.synonymCache.set(key, entry);
         renderSynonyms(entry);
@@ -728,6 +951,7 @@
     }
     renderLabels();
     refreshDropdowns();
+    await refreshModels();
 
     // Start mit leeren Feldern
     sourceText.value = '';

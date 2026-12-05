@@ -1,28 +1,70 @@
 <?php
 /**
- * Zentrale Konfiguration für den LM-Studio-Aufruf.
+ * Zentrale Konfiguration.
  *
- * HIER werden die Adresse des LM-Studio-Servers und das Modell eingetragen.
- * Diese Datei wird von api/translate.php und api/synonyms.php eingebunden.
+ * Hier werden die lokalen LLM-Server (Provider) eingetragen. Das aktive Modell
+ * wird NICHT hier festgelegt, sondern im Frontend über das Modell-Dropdown
+ * gewählt (die Auswahl landet in localStorage).
  *
- * Beispiel-Adressen:
- *   'http://192.168.178.20:1234/v1'   (lokales Netzwerk – Standardwert)
- *   'http://localhost:1234/v1'        (LM Studio auf demselben Rechner)
- *   'http://192.168.1.10:1234/v1'     (anderer Rechner im LAN)
- *   'https://lm-studio.example.com:443/v1'
+ * Lokale Abweichungen (z. B. andere Adresse auf dem eigenen Rechner) gehören in
+ * api/config.local.php – diese Datei ist per .gitignore ausgeschlossen und wird
+ * über die Werte hier gelegt. Vorlage: api/config.local.php.example
  *
- * Tipp: In der LM-Studio-App unter „Server“ die Adresse + den Modus prüfen.
- * Das Modell-Feld wird exakt so an die API übergeben, wie es dort angezeigt wird
- * (z. B. „thinkingmachines/inkling-2-mini“ – kopieren über die Modell-Seite).
+ * Beispiel-Adressen (mit oder ohne /v1 am Ende – beides wird akzeptiert):
+ *   'http://127.0.0.1:1234'      LM Studio auf demselben Rechner
+ *   'http://192.168.1.50:1234'   LM Studio im lokalen Netzwerk
+ *   'http://127.0.0.1:11434'     Ollama auf demselben Rechner
+ *
+ * 'kind' steuert, welche API angesprochen wird:
+ *   'lmstudio' – native REST-API (Modellliste + Laden/Entladen) und
+ *                OpenAI-kompatibles /v1/chat/completions
+ *   'ollama'   – native Ollama-API (/api/tags, /api/ps, /api/chat)
+ *
+ * Die API-Pfade haben Defaults (siehe provider_endpoints() in providers.php).
+ * Ändert eine Server-Version ihre Pfade, lassen sie sich pro Provider unter
+ * 'endpoints' überschreiben – ohne Code-Änderung:
+ *   'endpoints' => ['models' => '/api/v2/models', 'chat' => '/v1/chat/completions']
+ * Für GET-Pfade ist auch eine Liste (Fallback-Reihenfolge) erlaubt.
  */
 return [
-    // Basis-URL des LM-Studio-Servers (OpenAI-kompatibles /v1/chat/completions)
-    'lm_base' => 'http://192.168.178.20:1234/v1',
+    'providers' => [
+        'lmstudio' => [
+            'label' => 'LM Studio',
+            'kind' => 'lmstudio',
+            // Basis-URL; ein /v1 am Ende ist erlaubt und wird intern entfernt
+            // (die API-Pfade werden selbst angehängt).
+            'base' => 'http://127.0.0.1:1234/v1',
+            // Wird nur benutzt, wenn im Frontend noch nichts gewählt wurde.
+            'default_model' => '',
+            // Optional: abweichende API-Pfade, z. B. nach einem Versionswechsel.
+            // 'endpoints' => [
+            //     'models' => '/api/v2/models',
+            //     'chat'   => '/v1/chat/completions',
+            //     'load'   => '/api/v2/models/load',
+            //     'unload' => '/api/v2/models/unload',
+            // ],
+        ],
+        'ollama' => [
+            'label' => 'Ollama',
+            'kind' => 'ollama',
+            'base' => 'http://127.0.0.1:11434',
+            'default_model' => '',
+            // Optional: abweichende API-Pfade.
+            // 'endpoints' => [
+            //     'models'   => '/api/tags',
+            //     'running'  => '/api/ps',
+            //     'chat'     => '/api/chat',
+            //     'generate' => '/api/generate',
+            // ],
+        ],
+    ],
 
-    // Modell-ID, die von LM Studio geladen sein muss
-    'model' => 'thinkingmachines/inkling-2-mini',
+    // Provider, der beim ersten Start vorausgewählt wird.
+    'default_provider' => 'lmstudio',
 
-    // Zeitlimit pro Anfrage in Sekunden (Übersetzung braucht mehr als Synonyme)
+    // Zeitlimits pro Anfrage in Sekunden.
     'timeout_translate' => 120,
     'timeout_synonyms' => 90,
+    'timeout_models' => 8,      // Modellliste (soll schnell sein)
+    'timeout_load' => 300,      // Modell laden kann bei großen Modellen dauern
 ];

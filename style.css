@@ -53,6 +53,7 @@ button { font-family: inherit; cursor: pointer; }
 /* ---------- Tab bar ---------- */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 16px 20px 12px;
   margin: 0 auto;
@@ -281,9 +282,50 @@ button { font-family: inherit; cursor: pointer; }
 :root[data-theme="light"] .theme-toggle .icon-moon { display: block; }
 :root[data-theme="light"] .theme-toggle .icon-sun { display: none; }
 
+/* ---------- Model picker ---------- */
+.model-picker {
+  margin-left: auto; flex: none;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 40px; padding: 0 6px 0 13px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: var(--text);
+  max-width: 340px;
+  transition: border-color .15s;
+}
+.model-picker:focus-within { border-color: var(--accent); }
+.model-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--muted); flex: none;
+  transition: background .15s;
+}
+.model-dot.loaded { background: #34a853; }
+.model-dot.loading { background: #f9ab00; animation: model-pulse 1s ease-in-out infinite; }
+.model-dot.offline { background: var(--error); }
+@keyframes model-pulse { 50% { opacity: .3; } }
+#modelSelect {
+  appearance: none; -webkit-appearance: none;
+  border: none; background: transparent; color: inherit;
+  font: inherit; font-size: 13px; font-weight: 600;
+  min-width: 120px; max-width: 270px; padding: 4px 2px; cursor: pointer;
+  text-overflow: ellipsis;
+}
+#modelSelect:focus { outline: none; }
+#modelSelect:disabled { cursor: default; color: var(--muted); }
+#modelSelect option, #modelSelect optgroup {
+  background: var(--card); color: var(--text); font-weight: 400;
+}
+.model-refresh {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; flex: none;
+  border: none; border-radius: 50%; background: transparent; color: var(--muted);
+}
+.model-refresh:hover { background: var(--hover); color: var(--text); }
+.model-refresh.spinning svg { animation: model-spin .8s linear infinite; }
+@keyframes model-spin { to { transform: rotate(360deg); } }
+
 /* ---------- Reasoning switch ---------- */
 .reasoning-switch {
-  margin-left: auto; flex: none;
+  margin-left: 0; flex: none;
   display: inline-flex; align-items: center; gap: 9px;
   height: 40px; padding: 0 8px 0 15px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--card);
@@ -311,6 +353,10 @@ button { font-family: inherit; cursor: pointer; }
 }
 
 /* ---------- Responsive ---------- */
+@media (max-width: 1200px) {
+  /* Platz für Modellwahl + Schalter schaffen: Platzhalter-Tabs nur als Icon */
+  .tab.disabled span { display: none; }
+}
 @media (max-width: 760px) {
   .panels { grid-template-columns: 1fr; }
   .panel { min-height: 32vh; }
@@ -319,6 +365,8 @@ button { font-family: inherit; cursor: pointer; }
   .tabs { padding: 12px 12px 8px; }
   .tab { font-size: 13px; padding: 8px 12px; }
   .tabs .tab:nth-child(n+3) span { display: none; }
+  .model-picker { max-width: 200px; padding-left: 9px; }
+  #modelSelect { max-width: 140px; }
 }
 
 /* ---------- Toast ---------- */

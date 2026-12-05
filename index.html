@@ -59,6 +59,13 @@
     </svg>
     <span>Use in AI apps</span>
   </button>
+  <div class="model-picker" id="modelPicker" title="Modell auswählen (LM Studio / Ollama)">
+    <span class="model-dot" id="modelDot" aria-hidden="true"></span>
+    <select id="modelSelect" aria-label="Modell auswählen"></select>
+    <button class="model-refresh" id="modelRefresh" type="button" title="Modellliste neu laden" aria-label="Modellliste neu laden">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+    </button>
+  </div>
   <button class="reasoning-switch" id="reasoningSwitch" type="button" role="switch" aria-checked="true" title="Reasoning des Modells deaktivieren">
     <span class="rs-text">Reasoning</span>
     <span class="rs-track" aria-hidden="true"><span class="rs-thumb"></span></span>
