@@ -6,7 +6,12 @@
  * Jedes Modell unterstützt unterschiedliche Reasoning-Stufen (z. B.
  * "low"/"medium"/"high"/"xhigh" oder nur "off"/"on"). Schauen wir uns die
  * Capabilities über die native LM-Studio-API an und wählen die kleinste
- * unterstützte Stufe (bei Schalter-Modellen "off").
+ * unterstützte Stufe.
+ *
+ * Wichtig: Der OpenAI-kompatible Endpunkt /v1/chat/completions akzeptiert
+ * NICHT "off"/"on", sondern nur "none"/"minimal"/"low"/"medium"/"high"/"xhigh".
+ * Die native API (/api/v1/models) meldet dagegen "off"/"on". Wir normalisieren
+ * daher: "off" -> "none", "on" -> "medium".
  *
  * Liefert den Wert, der als "reasoning_effort" im Chat-Completions-Request
  * gesetzt wird, oder null, wenn keine Einstellung nötig ist.
@@ -40,14 +45,29 @@ function resolveReasoningEffort(string $base, array $modelPaths, string $model):
         }
     }
 
+    // Werte, die der OpenAI-kompatible Endpunkt akzeptiert
+    $valid = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
+    // Normalisierung: native API meldet "off"/"on", der OpenAI-Endpunkt erwartet "none"/"medium"
+    $normalize = ['off' => 'none', 'on' => 'medium'];
+
     if (!is_array($allowed) || $allowed === []) {
-        return 'low'; // Sicherer Fallback (kleinste Stufe bei Stufenmodellen)
+        return 'none'; // Sicherer Fallback: Reasoning aus
     }
-    if (in_array('off', $allowed, true)) {
-        return 'off';
-    }
-    if (in_array('none', $allowed, true)) {
+
+    $normalized = array_map(fn($o) => $normalize[$o] ?? $o, $allowed);
+
+    // "off"/"none" bevorzugen (Reasoning aus)
+    if (in_array('none', $normalized, true)) {
         return 'none';
     }
-    return $allowed[0]; // kleinste Stufe (z. B. "low")
+
+    // Kleinste unterstützte Stufe, die der Endpunkt akzeptiert
+    foreach ($normalized as $opt) {
+        if (in_array($opt, $valid, true)) {
+            return $opt;
+        }
+    }
+
+    return 'none'; // Fallback: Reasoning aus
 }

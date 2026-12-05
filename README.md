@@ -38,11 +38,11 @@ Rechts oben im Kopfbereich sitzt ein Schalter „Reasoning“ (an = Default). Er
 Anfragen an das Modell (Übersetzung **und** Synonyme) und wird in `localStorage`
 (`translator.reasoning`) gespeichert.
 
-**Wichtig:** Voll „aus“ ist **nicht** bei allen Modellen möglich — LM Studio lehnt `reasoning: "off"`
-für manche Modelle ab (nur Stufen `low`, `medium`,
-`high`, `xhigh` sind erlaubt). Der Schalter „aus“ senkt daher die Reasoning-Stufe auf die
-kleinste unterstützte Stufe (bei manchen Modellen `low`), was zu deutlich schnelleren Antworten führt.
-Bei Schalter-Modellen (`off`/`on`) wird `off` gesendet.
+**Wichtig:** Der OpenAI-kompatible Endpunkt (`/v1/chat/completions`) akzeptiert **nicht** `off`/`on`,
+sondern nur `none`, `minimal`, `low`, `medium`, `high`, `xhigh`. Die native LM-Studio-API
+(`/api/v1/models`) meldet dagegen `off`/`on`. Der Schalter „aus“ sendet daher `none`
+(Reasoning aus), sofern das Modell das unterstützt. Ist `none` nicht erlaubt, wird die kleinste
+unterstützte Stufe gesendet (z. B. `low`).
 
 Bei **Ollama** wird stattdessen `think: false` gesetzt. Das funktioniert auch bei
 Denk-Modellen (z. B. Qwen3) und ist der Grund, warum Ollama über die native
