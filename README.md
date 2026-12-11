@@ -7,6 +7,8 @@ Alle Übersetzungen, Erkennungen und Synonyme laufen über **lokale LLM-Server**
 (OpenAI-kompatibel bzw. nativ). Unterstützt werden **LM Studio** und **Ollama**;
 es wird **kein** externes Übersetzungs-Backend (z. B. LibreTranslate) nötig.
 
+![Übersetzer – Screen](docs/translator.jpg)
+
 ## Ablauf
 
 1. Quelltext eingeben → Sprache wird automatisch erkannt („German (detected)“)
