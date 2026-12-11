@@ -32,8 +32,11 @@ $lang = isset($body['lang']) && is_string($body['lang']) ? $body['lang'] : 'en';
 if ($word === '') {
     fail(400, 'Word is required');
 }
-if (mb_strlen($word) > 60) {
-    fail(400, 'Word too long');
+// Mehrwort-Eingabe = Formulierung/Phrase => eigene Anfrage (synonyme
+// Umschreibungen inkl. idiomatischer Alternativen).
+$isPhrase = preg_match('/\S+\s+\S+/u', $word) === 1;
+if (mb_strlen($word) > ($isPhrase ? 200 : 60)) {
+    fail(400, $isPhrase ? 'Phrase too long' : 'Word too long');
 }
 if (!preg_match('/^[a-z]{2,3}$/', $lang)) {
     fail(400, 'Invalid language');
@@ -48,12 +51,20 @@ if ($selection['model'] === '') {
     fail(400, 'No model selected');
 }
 
-$systemPrompt = 'You are a linguistic assistant. Given a single word and its language, return ONLY a JSON object with no markdown, no explanation, no code fences, in exactly this shape: ' .
-    '{"alternatives":["syn1","syn2","syn3","syn4","syn5"],"dictionary":"one concise definition of the word in that language"}. ' .
-    'Provide 3 to 5 genuine synonyms or close alternative words (not the word itself, not spelling variants), each on its own entry. ' .
-    'The dictionary entry must be a single short sentence (max 25 words), written in the language of the word, with no quotation marks.';
+if ($isPhrase) {
+    $systemPrompt = 'You are a linguistic assistant. Given a phrase (multiple words) and its language, return ONLY a JSON object with no markdown, no explanation, no code fences, in exactly this shape: ' .
+        '{"alternatives":["alt1","alt2","alt3","alt4","alt5"],"dictionary":"one concise explanation of what the phrase means in that language"}. ' .
+        'Provide 3 to 5 natural alternative phrasings that could replace the given phrase in the same context — genuine synonyms or idiomatic expressions, not spelling variants and not the phrase itself. ' .
+        'The dictionary entry must be a single short sentence (max 25 words) explaining the meaning of the phrase, written in the language of the phrase, with no quotation marks.';
+    $userPrompt = 'Phrase: "' . $word . '"\nLanguage: ' . $lang . '\nReturn only the JSON object.';
+} else {
+    $systemPrompt = 'You are a linguistic assistant. Given a single word and its language, return ONLY a JSON object with no markdown, no explanation, no code fences, in exactly this shape: ' .
+        '{"alternatives":["syn1","syn2","syn3","syn4","syn5"],"dictionary":"one concise definition of the word in that language"}. ' .
+        'Provide 3 to 5 genuine synonyms or close alternative words (not the word itself, not spelling variants), each on its own entry. ' .
+        'The dictionary entry must be a single short sentence (max 25 words), written in the language of the word, with no quotation marks.';
 
-$userPrompt = 'Word: "' . $word . '"\nLanguage: ' . $lang . '\nReturn only the JSON object.';
+    $userPrompt = 'Word: "' . $word . '"\nLanguage: ' . $lang . '\nReturn only the JSON object.';
+}
 
 $messages = [
     ['role' => 'system', 'content' => $systemPrompt],
@@ -134,7 +145,11 @@ if ($alternatives === [] && $dictionary === '') {
             }
             continue;
         }
-        if (preg_match('/^["\']?([a-zA-ZäöüÄÖÜß][a-zA-ZäöüÄÖÜß\-]{1,40})["\']?$/u', $line)) {
+        // Einzelnes Wort oder (bei Phrasen-Eingabe) auch mehrwortige Zeilen
+        $linePattern = $isPhrase
+            ? '/^["\']?[a-zA-ZäöüÄÖÜß][a-zA-ZäöüÄÖÜß\-\s]{1,200}["\']?$/u'
+            : '/^["\']?([a-zA-ZäöüÄÖÜß][a-zA-ZäöüÄÖÜß\-]{1,40})["\']?$/u';
+        if (preg_match($linePattern, $line)) {
             $alternatives[] = $line;
         }
     }

@@ -44,6 +44,7 @@
     history: [],                 // stack of snapshots
     historyIndex: -1,
     currentWord: null,           // {word, index, raw, clean}
+    currentRange: null,          // {start, end} Token-Indexe der markierten Formulierung
     currentPopupTab: 'alternatives',
     synonymCache: new Map(),     // key: word+lang -> {alternatives, dictionary}
     feedback: loadFeedback(),    // { 'hash': 'up'|'down' }
@@ -69,6 +70,11 @@
   let synonymRequestId = 0;
   let synonymAbort = null;     // AbortController für laufende Synonym-Anfrage
   let tokens = []; // current target tokens (parallel to targetText)
+  // Drag-Markierung für Mehrwort-Formulierungen
+  let dragStartIdx = null;     // Token-Index, bei dem der Drag begann
+  let dragEndIdx = null;       // letzter überstrichener Token-Index
+  let dragMoved = false;       // true => Nutzer hat mindestens ein Wort überstrichen
+  let suppressNextOutsideClick = false; // Klick nach Drag nicht als „außen“ werten
 
   /* ---------- Helpers ---------- */
   function loadFeedback() {
@@ -195,11 +201,64 @@
       span.dataset.word = clean;
       span.addEventListener('click', e => {
         e.stopPropagation();
+        if (suppressNextOutsideClick) { suppressNextOutsideClick = false; return; }
         openPopup(clean, span, i);
+      });
+      // Drag-Markierung: Mousedown beginnt, mouseenter über weitere Wörter
+      // erweitert die Auswahl (mouseup wertet sie in openRangePopup aus).
+      span.addEventListener('mousedown', e => {
+        e.preventDefault(); // keine native Textauswahl
+        suppressNextOutsideClick = false;
+        dragStartIdx = i;
+        dragEndIdx = i;
+        dragMoved = false;
+        highlightRange(i, i);
+      });
+      span.addEventListener('mouseenter', () => {
+        if (dragStartIdx === null) return;
+        dragMoved = true;
+        dragEndIdx = i;
+        highlightRange(dragStartIdx, dragEndIdx);
       });
       targetText.appendChild(span);
     });
   }
+
+  /* ---------- Drag-Markierung (Mehrwort-Formulierungen) ---------- */
+  function highlightRange(startIdx, endIdx) {
+    const lo = Math.min(startIdx, endIdx);
+    const hi = Math.max(startIdx, endIdx);
+    targetText.querySelectorAll('.word').forEach(el => {
+      const idx = Number(el.dataset.index);
+      el.classList.toggle('selected', idx >= lo && idx <= hi);
+    });
+  }
+
+  function openRangePopup(startIdx, endIdx) {
+    // Rand-Satzzeichen (z. B. Punkt am Satzende) für die Nachfrage abschneiden
+    const phrase = tokens.slice(startIdx, endIdx + 1).join('')
+      .trim()
+      .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    if (!phrase) return;
+    const span = targetText.querySelector(`.word[data-index="${startIdx}"]`);
+    if (!span) return;
+    // Klick nach dem Drag darf das Popup nicht sofort wieder schließen
+    suppressNextOutsideClick = true;
+    openPopup(phrase, span, startIdx, { start: startIdx, end: endIdx });
+  }
+
+  document.addEventListener('mouseup', () => {
+    if (dragStartIdx === null) return;
+    const start = dragStartIdx;
+    const end = dragEndIdx;
+    const moved = dragMoved;
+    dragStartIdx = null;
+    dragEndIdx = null;
+    dragMoved = false;
+    // Einfacher Klick (kein Drag) => der Click-Handler öffnet das Einzelwort-Popup
+    if (!moved || start === end) return;
+    openRangePopup(Math.min(start, end), Math.max(start, end));
+  });
 
   function setTargetLoading(message = 'Wird übersetzt …') {
     tokens = [];
@@ -545,6 +604,18 @@
       state.targetText = data.translatedText || '';
       // Keine Erkennung in dieser Antwort => alten Wert nicht stehen lassen.
       state.detectedLanguage = data.detectedLanguage || null;
+
+      // Quelle Englisch (erkannt oder gewählt) => Ziel automatisch auf Deutsch,
+      // außer der Nutzer hat ein anderes Ziel bewusst gewählt.
+      const effSource = state.sourceLang === 'auto' ? (data.detectedLanguage || '') : state.sourceLang;
+      if (effSource === 'en' && state.targetLang === 'en') {
+        state.targetLang = 'de';
+        renderLabels();
+        refreshDropdowns();
+        doTranslate(text); // neu übersetzen – diese Anfrage wird dadurch stale
+        return;
+      }
+
       renderLabels();
       refreshDropdowns();
       renderTarget();
@@ -566,10 +637,16 @@
   }
 
   /* ---------- Popup ---------- */
-  function openPopup(cleanWord, span, index) {
+  function openPopup(cleanWord, span, index, range) {
     state.currentWord = { word: cleanWord, index, raw: span ? span.textContent : cleanWord };
+    state.currentRange = range || null;
     document.querySelectorAll('.target-text .word.selected').forEach(el => el.classList.remove('selected'));
-    span.classList.add('selected');
+    if (range) {
+      // Mehrwort-Markierung: alle Wörter des Bereichs hervorheben
+      highlightRange(range.start, range.end);
+    } else {
+      span.classList.add('selected');
+    }
     popup.hidden = false;
     popup.classList.remove('hidden');
     setPopupTab(state.currentPopupTab);
@@ -597,6 +674,7 @@
     popup.hidden = true;
     document.querySelectorAll('.target-text .word.selected').forEach(el => el.classList.remove('selected'));
     state.currentWord = null;
+    state.currentRange = null;
     // laufende Synonym-Anfrage abbrechen (Modell wird nicht weiter belastet)
     if (synonymAbort) { synonymAbort.abort(); synonymAbort = null; }
   }
@@ -719,6 +797,19 @@
 
   function replaceWord(newWord) {
     if (!state.currentWord) return;
+    const range = state.currentRange;
+    // Mehrwort-Formulierung: gesamten Tokenbereich durch die neue
+    // Alternative ersetzen (renderTarget teilt den Text anschließend neu).
+    if (range && range.end > range.start) {
+      if (range.start < 0 || range.end >= tokens.length) return;
+      const next = tokens.slice(0, range.start).concat([newWord], tokens.slice(range.end + 1));
+      state.targetText = next.join('');
+      renderTarget();
+      closePopup();
+      pushHistory();
+      updateFeedbackButtons();
+      return;
+    }
     const idx = state.currentWord.index;
     if (idx < 0 || idx >= tokens.length) return;
     const tok = tokens[idx];
@@ -732,6 +823,7 @@
     if (span) {
       span.classList.add('selected');
       state.currentWord = { word: newWord, index: idx, raw: span.textContent };
+      state.currentRange = null;
       // refresh popup word display + fetch fresh alternatives for the new word
       fetchSynonyms(newWord);
       positionPopup(span);
@@ -860,6 +952,8 @@
     closeDropdowns();
   });
   document.addEventListener('click', e => {
+    // Klick, der einen Drag abgeschlossen hat, wertet nicht als „außen“
+    if (suppressNextOutsideClick) { suppressNextOutsideClick = false; return; }
     if (!popup.hidden && !popup.contains(e.target)) {
       closePopup();
     }
