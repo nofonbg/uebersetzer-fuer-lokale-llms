@@ -38,6 +38,9 @@
     sourceLang: 'auto',          // 'auto' or a code
     targetLang: 'en',
     detectedLanguage: null,      // last detected source code
+    autoTargetSwitched: false,   // Ziel wurde automatisch auf Deutsch umgeschaltet (erkanntes Englisch),
+                                 // nicht vom Nutzer gewählt – erst dann kommt bei Deutsch-Erkennung
+                                 // ein Rückschalten auf Englisch infrage
     sourceText: '',
     targetText: '',
     languages: [],               // [{code,name,targets}]
@@ -159,6 +162,7 @@
     const sourceItems = state.languages;
     buildDropdown(sourceDropdown, sourceItems, state.sourceLang, code => {
       state.sourceLang = code;
+      state.autoTargetSwitched = false; // bewusste Wahl hebt automatischen Umschalter auf
       refreshDropdowns();
       renderLabels();
       triggerTranslation();
@@ -167,6 +171,7 @@
     const targetItems = targetLanguages();
     buildDropdown(targetDropdown, targetItems, state.targetLang, code => {
       state.targetLang = code;
+      state.autoTargetSwitched = false; // bewusste Wahl hebt automatischen Umschalter auf
       refreshDropdowns();
       renderLabels();
       triggerTranslation();
@@ -608,8 +613,24 @@
       // Quelle Englisch (erkannt oder gewählt) => Ziel automatisch auf Deutsch,
       // außer der Nutzer hat ein anderes Ziel bewusst gewählt.
       const effSource = state.sourceLang === 'auto' ? (data.detectedLanguage || '') : state.sourceLang;
+      let retarget = false;
       if (effSource === 'en' && state.targetLang === 'en') {
         state.targetLang = 'de';
+        state.autoTargetSwitched = true;
+        retarget = true;
+      } else if (
+        // Rückrichtung: Deutsch erkannt und das Ziel war automatisch auf
+        // Deutsch umgeschaltet => wieder auf Englisch zurückschalten.
+        state.sourceLang === 'auto' &&
+        data.detectedLanguage === 'de' &&
+        state.autoTargetSwitched &&
+        state.targetLang === 'de'
+      ) {
+        state.targetLang = 'en';
+        state.autoTargetSwitched = false;
+        retarget = true;
+      }
+      if (retarget) {
         renderLabels();
         refreshDropdowns();
         doTranslate(text); // neu übersetzen – diese Anfrage wird dadurch stale
@@ -912,6 +933,7 @@
     state.sourceLang = oldTarget;
     state.targetLang = oldSource;
     state.detectedLanguage = null;
+    state.autoTargetSwitched = false; // Tausch ist eine bewusste Aktion
     sourceText.value = oldTargetText;
     state.sourceText = oldTargetText;
     state.targetText = oldSourceText;
