@@ -923,14 +923,15 @@
     const oldSource = state.sourceLang === 'auto'
       ? (state.detectedLanguage || 'de')
       : state.sourceLang;
-    const oldTarget = state.targetLang;
 
     // Inhalte tauschen: rechtes Feld (Übersetzung) -> linkes Feld (Quelle),
     // linkes Feld (Quelle) -> rechtes Feld (Ziel)
     const oldSourceText = sourceText.value;
     const oldTargetText = state.targetText;
 
-    state.sourceLang = oldTarget;
+    // Quelle wieder auf "Sprache erkennen" stellen, damit Erkennung und der
+    // Auto-Umschaltkreis (Englisch <-> Deutsch) nach dem Tausch weiterlaufen.
+    state.sourceLang = 'auto';
     state.targetLang = oldSource;
     state.detectedLanguage = null;
     state.autoTargetSwitched = false; // Tausch ist eine bewusste Aktion
@@ -946,6 +947,9 @@
     pushHistory();
     updateFeedbackButtons();
     sourceText.focus();
+    //Getauschten Text sofort neu übersetzen – die Spracherkennung läuft damit
+    //direkt wieder an (Quelle steht ja auf "auto").
+    triggerTranslation();
   });
 
   undoBtn.addEventListener('click', () => {
